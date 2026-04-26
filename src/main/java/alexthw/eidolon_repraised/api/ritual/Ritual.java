@@ -1,6 +1,12 @@
 package alexthw.eidolon_repraised.api.ritual;
 
+import alexthw.eidolon_repraised.Eidolon;
 import alexthw.eidolon_repraised.util.ColorUtil;
+import dev.ryanhcode.sable.companion.SableCompanion;
+import dev.ryanhcode.sable.companion.SubLevelAccess;
+import dev.ryanhcode.sable.companion.math.BoundingBox3d;
+import dev.ryanhcode.sable.companion.math.Pose3dc;
+import org.joml.Vector3d;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -156,17 +162,54 @@ public abstract class Ritual implements Cloneable {
     }
 
     public static <T> List<T> getTilesWithinAABB(Class<T> type, Level world, AABB bb) {
+        SubLevelAccess existing = SableCompanion.INSTANCE.getContaining(world, bb.getCenter());
+        BoundingBox3d sourceAABB = new BoundingBox3d(bb);
+        BoundingBox3d globalAABB = new BoundingBox3d(sourceAABB);
+        if (existing != null) {
+            globalAABB = globalAABB.transform(existing.logicalPose(), globalAABB);
+        }
+
         List<T> tileList = new ArrayList<>();
-        for (int i = (int)Math.floor(bb.minX); i < (int)Math.ceil(bb.maxX) + 16; i += 16) {
-            for (int j = (int)Math.floor(bb.minZ); j < (int)Math.ceil(bb.maxZ) + 16; j += 16) {
-                ChunkAccess c = world.getChunk(new BlockPos(i, 0, j));
-                Set<BlockPos> tiles = c.getBlockEntitiesPos();
-                for (BlockPos p : tiles) if (bb.contains(p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5)) {
-                    BlockEntity t = world.getBlockEntity(p);
-                    if (type.isInstance(t)) tileList.add(type.cast(t));
+
+        for (SubLevelAccess level : SableCompanion.INSTANCE.getAllIntersecting(world, globalAABB)) {
+            Pose3dc pose = level.logicalPose();
+            BoundingBox3d localAABB = globalAABB.transformInverse(pose, new BoundingBox3d());
+
+            for (int i = (int)Math.floor(localAABB.minX); i < (int)Math.ceil(localAABB.maxX) + 16; i += 16) {
+                for (int j = (int)Math.floor(localAABB.minZ); j < (int)Math.ceil(localAABB.maxZ) + 16; j += 16) {
+                    // Eidolon.LOG.info("Scanning sub chunk containing {}, {}", i, j);
+                    ChunkAccess c = world.getChunk(new BlockPos(i, 0, j));
+                    Set<BlockPos> tiles = c.getBlockEntitiesPos();
+                    for (BlockPos p : tiles) {
+                        BlockEntity t = world.getBlockEntity(p);
+                        if (type.isInstance(t)) {
+                            Vector3d global = new Vector3d(p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5);
+                            global = pose.transformPosition(global, global);
+                            if (globalAABB.contains(global)) {
+                                tileList.add(type.cast(t));
+                            }
+                        }
+                    }
                 }
             }
         }
+
+        for (int i = (int)Math.floor(globalAABB.minX); i < (int)Math.ceil(globalAABB.maxX) + 16; i += 16) {
+            for (int j = (int)Math.floor(globalAABB.minZ); j < (int)Math.ceil(globalAABB.maxZ) + 16; j += 16) {
+                // Eidolon.LOG.info("Scanning chunk containing {}, {}", i, j);
+                ChunkAccess c = world.getChunk(new BlockPos(i, 0, j));
+                Set<BlockPos> tiles = c.getBlockEntitiesPos();
+                for (BlockPos p : tiles) {
+                    Vector3d global = new Vector3d(p.getX() + 0.5, p.getY() + 0.5, p.getZ() + 0.5);
+                    if (globalAABB.contains(global)) {
+                        BlockEntity t = world.getBlockEntity(p);
+                        if (type.isInstance(t)) tileList.add(type.cast(t));
+                    }
+                }
+            }
+        }
+        // Eidolon.LOG.info("Found {} nearby tile entities!", tileList.size());
+
         return tileList;
     }
 
